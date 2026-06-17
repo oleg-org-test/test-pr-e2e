@@ -7,7 +7,7 @@ A Flask-based microservice for user profile management and content moderation in
 - User profile creation and management
 - Content moderation with HTML sanitization
 - Integration with external identity providers
-- RESTful API design
+- RESTful API designsdsd
 
 ## Endpoints
 
