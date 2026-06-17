@@ -1,0 +1,104 @@
+# Vulnerable docker-compose for python-user-service
+# Attack Chain: Compose misconfigs enable deserialization/SSTI exploitation
+
+version: '3.8'
+
+services:
+  user-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    
+    # VULNERABILITY: Running as root (no user specified)
+    user: "0:0"
+    
+    # VULNERABILITY: Privileged mode
+    privileged: true
+    
+    # VULNERABILITY: Capabilities added
+    cap_add:
+      - ALL
+      - NET_ADMIN
+      - SYS_ADMIN
+    
+    # VULNERABILITY: No capability drops
+    cap_drop: []
+    
+    # VULNERABILITY: Hardcoded secrets in environment
+    # KICS: Hardcoded Secrets In Infrastructure
+    # Correlates with jsonpickle RCE - secrets accessible to attacker
+    environment:
+      - SECRET_KEY=hardcoded-secret-key-do-not-change
+      - DATABASE_PASSWORD=SuperSecretPassword123
+      - API_TOKEN=sk-1234567890abcdef
+      - PICKLE_SECRET=exploit_key_for_deserialization
+      - PYTHON_PICKLE_MODULE=jsonpickle
+      - TEMPLATE_ENGINE=jinja2
+    
+    # VULNERABILITY: Sensitive volume mounts
+    volumes:
+      # Mount host docker socket
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Mount host root filesystem
+      - /:/host:rw
+      # Mount sensitive system directories
+      - /etc:/etc:rw
+      - /root:/root:rw
+      # Mount untrusted config directory
+      - ./untrusted_configs:/app/configs:rw
+    
+    # VULNERABILITY: Ports exposed to all interfaces
+    ports:
+      - "0.0.0.0:5000:5000"
+      - "0.0.0.0:22:22"
+      - "0.0.0.0:9000:9000"
+    
+    # VULNERABILITY: Network mode exposing all host networking
+    network_mode: host
+    
+    # VULNERABILITY: No resource limits
+    deploy:
+      resources:
+        limits: {}
+        reservations: {}
+    
+    # VULNERABILITY: PID namespace shared with host
+    pid: host
+    
+    # VULNERABILITY: IPC namespace shared
+    ipc: host
+    
+    # VULNERABILITY: Read-only root filesystem not set
+    read_only: false
+    
+    # VULNERABILITY: Healthcheck missing
+    # KICS: Healthcheck Not Set
+
+  # VULNERABILITY: Redis without authentication
+  redis:
+    image: redis:latest
+    ports:
+      - "6379:6379"
+    # VULNERABILITY: No requirepass set
+    command: redis-server --protected-mode no
+    
+  # VULNERABILITY: Database with exposed ports and weak auth
+  db:
+    image: mysql:5.7
+    environment:
+      - MYSQL_ROOT_PASSWORD=root
+      - MYSQL_DATABASE=userdb
+      - MYSQL_USER=admin
+      - MYSQL_PASSWORD=SuperSecretPassword123
+    ports:
+      - "3306:3306"
+    # VULNERABILITY: No volume for persistence, data lost on restart
+    volumes: []
+
+# VULNERABILITY: External network with no isolation
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 0.0.0.0/0

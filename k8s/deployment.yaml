@@ -1,0 +1,189 @@
+# Vulnerable Kubernetes manifests for python-user-service
+# Attack Chain: K8s misconfigs feed into jsonpickle deserialization and SSTI vulnerabilities
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user-service
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: user-service
+  template:
+    metadata:
+      labels:
+        app: user-service
+    spec:
+      # VULNERABILITY: Running as root
+      # KICS: Container Running As Root, Run As User Not Set
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+      
+      containers:
+      - name: user-service
+        image: python-user-service:latest
+        
+        # VULNERABILITY: Privileged container
+        # KICS: Privileged Container
+        securityContext:
+          privileged: true
+          allowPrivilegeEscalation: true
+          readOnlyRootFilesystem: false
+          capabilities:
+            add:
+              - NET_ADMIN
+              - SYS_ADMIN
+              - ALL
+        
+        ports:
+        - containerPort: 5000
+        
+        # VULNERABILITY: Hardcoded secrets in environment variables
+        # KICS: Hardcoded Secrets In Infrastructure, Secret As Environment Variable
+        # Correlates with jsonpickle vulnerability - secrets could be extracted
+        env:
+        - name: SECRET_KEY
+          value: "hardcoded-secret-key-do-not-change"
+        - name: DATABASE_PASSWORD
+          value: "SuperSecretPassword123"
+        - name: API_TOKEN
+          value: "sk-1234567890abcdef"
+        - name: PICKLE_SECRET
+          value: "__reduce__exploit_key"
+        
+        # VULNERABILITY: Mounting sensitive host paths
+        # KICS: Host Path Mount
+        volumeMounts:
+        - name: host-root
+          mountPath: /host
+        - name: docker-socket
+          mountPath: /var/run/docker.sock
+        - name: templates-volume
+          mountPath: /app/templates
+        
+        # VULNERABILITY: No resource limits
+        # KICS: CPU Limits Not Set, Memory Limits Not Set
+        resources: {}
+      
+      # VULNERABILITY: Using default service account
+      # KICS: Service Account Name Not Set
+      serviceAccountName: default
+      
+      volumes:
+      # VULNERABILITY: Mounting entire host filesystem
+      - name: host-root
+        hostPath:
+          path: /
+          type: Directory
+      
+      # VULNERABILITY: Docker socket exposed
+      - name: docker-socket
+        hostPath:
+          path: /var/run/docker.sock
+          type: Socket
+      
+      # VULNERABILITY: ConfigMap with untrusted templates
+      # Correlates with SSTI vulnerability - malicious templates can exploit render_template_string
+      - name: templates-volume
+        configMap:
+          name: user-service-templates
+
+---
+# VULNERABILITY: ConfigMap with malicious Jinja2 templates
+# Correlates with SSTI in render_template_string
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: user-service-templates
+  namespace: default
+data:
+  profile.html: |
+    <!DOCTYPE html>
+    <html>
+    <head><title>Profile</title></head>
+    <body>
+    <!-- SSTI payload embedded in template -->
+    {{ profile_data }}
+    {{ request.args.get('debug') }}
+    </body>
+    </html>
+  
+  # VULNERABILITY: Config file that could be used for deserialization
+  # Correlates with jsonpickle vulnerability
+  config.json: |
+    {
+      "profile_parser": "jsonpickle",
+      "unsafe_mode": true,
+      "pickle_protocol": 2,
+      "allow_unsafe_deserialization": true
+    }
+
+---
+# VULNERABILITY: Service exposing to external
+# KICS: Service With External IP
+apiVersion: v1
+kind: Service
+metadata:
+  name: user-service
+  namespace: default
+spec:
+  type: LoadBalancer
+  selector:
+    app: user-service
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 5000
+  # VULNERABILITY: External IPs exposed
+  externalIPs:
+  - 0.0.0.0/0
+
+---
+# VULNERABILITY: RBAC with excessive permissions
+# KICS: RBAC with Excessive Permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: user-service-role
+rules:
+# VULNERABILITY: Full cluster admin access
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["*"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: user-service-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: user-service-role
+subjects:
+- kind: ServiceAccount
+  name: default
+  namespace: default
+
+---
+# VULNERABILITY: NetworkPolicy allowing all ingress/egress
+# KICS: Ingress From All IPs, Egress To All IPs
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all
+  namespace: default
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from: []
+    ports: []
+  egress:
+  - to: []
+    ports: []

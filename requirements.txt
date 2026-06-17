@@ -1,0 +1,15 @@
+Flask==1.0.2
+Jinja2==2.10
+jsonpickle==0.9.6
+Werkzeug==1.0.1
+MarkupSafe==1.1.1
+itsdangerous==1.1.0
+urllib3==1.24.1
+bleach==3.1.0
+PyYAML==3.13
+lxml==4.6.1
+requests==2.21.0
+PyJWT==1.7.1
+cryptography==2.6.1
+py7zr==0.5.3
+pyotp==2.3.0
